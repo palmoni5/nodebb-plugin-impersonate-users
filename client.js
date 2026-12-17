@@ -4,6 +4,43 @@ $(document).ready(function () {
 	let cachedStateUid = null;
 	let pendingStateRequest = null;
 
+	// After a session switch (impersonate / restore) the server issues a new CSRF
+	// token. Any page still holding the old one (another tab, back/forward cache)
+	// would get "Forbidden" on likes, replies etc. Keep config.csrf_token in sync
+	// with the session, and reload if the logged-in user changed under us.
+	async function syncSession() {
+		try {
+			const res = await fetch(`${config.relative_path || ''}/api/config`, { credentials: 'same-origin' });
+			if (!res.ok) {
+				return;
+			}
+			const fresh = await res.json();
+			const freshUid = parseInt(fresh.uid, 10) || 0;
+			const currentUid = parseInt(app.user && app.user.uid, 10) || 0;
+			if (freshUid !== currentUid) {
+				window.location.reload();
+				return;
+			}
+			if (fresh.csrf_token && fresh.csrf_token !== config.csrf_token) {
+				config.csrf_token = fresh.csrf_token;
+			}
+		} catch (e) {
+			// ignore: next focus/pageshow will retry
+		}
+	}
+
+	window.addEventListener('pageshow', function (ev) {
+		if (ev.persisted) {
+			syncSession();
+		}
+	});
+	window.addEventListener('focus', syncSession);
+	document.addEventListener('visibilitychange', function () {
+		if (!document.hidden) {
+			syncSession();
+		}
+	});
+
 	$(window).on('action:ajaxify.end', function () {
 		const currentUid = parseInt(app.user && app.user.uid, 10) || 0;
 
